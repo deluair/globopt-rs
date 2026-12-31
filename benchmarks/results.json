@@ -1,0 +1,95 @@
+{
+  "kernel": "PSO Rosenbrock [-3,3]^8, 512 particles, 120 updates, seed 42",
+  "threads": 1,
+  "warmups": 1,
+  "runs": 9,
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5 Max",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "c_flags": "-std=c11 -O3 -ffp-contract=off",
+  "python": "3.13.18",
+  "numpy": "2.6.0",
+  "scipy": "1.18.1",
+  "objective": 2.018399709286101,
+  "checksums_hex_objective_then_x": {
+    "rust": [
+      "0x1.025aebf2d1e21p+1",
+      "0x1.e6158d5a3ce5bp-1",
+      "0x1.d66d3d70f4c93p-1",
+      "0x1.ac583b67fb7a2p-1",
+      "0x1.5c337c3b5e89fp-1",
+      "0x1.e95a032386e64p-2",
+      "0x1.e3e3fde851b42p-3",
+      "0x1.db9ee9b7d4fd3p-5",
+      "0x1.57e94e3f4370dp-6"
+    ],
+    "clang": [
+      "0x1.025aebf2d1e21p+1",
+      "0x1.e6158d5a3ce5bp-1",
+      "0x1.d66d3d70f4c93p-1",
+      "0x1.ac583b67fb7a2p-1",
+      "0x1.5c337c3b5e89fp-1",
+      "0x1.e95a032386e64p-2",
+      "0x1.e3e3fde851b42p-3",
+      "0x1.db9ee9b7d4fd3p-5",
+      "0x1.57e94e3f4370dp-6"
+    ],
+    "numpy": [
+      "0x1.025aebf2d1e21p+1",
+      "0x1.e6158d5a3ce5bp-1",
+      "0x1.d66d3d70f4c93p-1",
+      "0x1.ac583b67fb7a2p-1",
+      "0x1.5c337c3b5e89fp-1",
+      "0x1.e95a032386e64p-2",
+      "0x1.e3e3fde851b42p-3",
+      "0x1.db9ee9b7d4fd3p-5",
+      "0x1.57e94e3f4370dp-6"
+    ]
+  },
+  "samples_ns": {
+    "rust": [
+      992292,
+      973708,
+      963750,
+      956584,
+      954583,
+      953292,
+      952583,
+      958584,
+      952500
+    ],
+    "clang": [
+      1161000,
+      1148000,
+      1140000,
+      1137000,
+      1136000,
+      1135000,
+      1135000,
+      1131000,
+      1132000
+    ],
+    "numpy": [
+      7740375,
+      7623084,
+      7563541,
+      7529459,
+      7521625,
+      7509292,
+      7499292,
+      7496667,
+      7508708
+    ]
+  },
+  "median_ns": {
+    "rust": 956584,
+    "clang": 1136000,
+    "numpy": 7521625
+  },
+  "speedup_rust_vs": {
+    "rust": 1.0,
+    "clang": 1.1875590643372669,
+    "numpy": 7.863005235295594
+  }
+}
