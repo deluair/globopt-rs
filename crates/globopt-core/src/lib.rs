@@ -81,3 +81,5 @@ fn validate(b: &[Bound], o: Options) -> Result<(), Error> {
         Ok(())
     }
 }
+mod design;
+pub use design::sample;
