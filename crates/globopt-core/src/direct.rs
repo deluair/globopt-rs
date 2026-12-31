@@ -29,6 +29,7 @@ pub fn multistart<F: Fn(&[f64]) -> f64 + Sync>(
     f: F,
 ) -> Result<Solution, Error> {
     validate(b, o)?;
+    poll_capacity(b.len(), o.iterations, o.population)?;
     let starts = sample(b, o.population, design, o.seed)?;
     let runs: Vec<_> = starts
         .par_chunks_exact(b.len())
@@ -51,6 +52,14 @@ pub fn multistart<F: Fn(&[f64]) -> f64 + Sync>(
     Ok(best)
 }
 
+fn poll_capacity(d: usize, iterations: usize, starts: usize) -> Result<usize, Error> {
+    let limit = isize::MAX as usize / size_of::<f64>();
+    if d > limit / 4 / d || iterations > (usize::MAX / starts - 1) / 4 / d {
+        return Err(Error::InvalidInput);
+    }
+    Ok(4 * d * d)
+}
+
 fn search<F: Fn(&[f64]) -> f64 + Sync>(
     b: &[Bound],
     o: Options,
@@ -58,6 +67,7 @@ fn search<F: Fn(&[f64]) -> f64 + Sync>(
     f: &F,
     parallel: bool,
 ) -> Result<Solution, Error> {
+    let capacity = poll_capacity(b.len(), o.iterations, 1)?;
     let mut best = Solution {
         x: start.to_vec(),
         value: f(start),
@@ -70,7 +80,7 @@ fn search<F: Fn(&[f64]) -> f64 + Sync>(
     let n = b.len();
     let mut order: Vec<_> = (0..n).collect();
     let mut rng = Rng(o.seed);
-    let mut poll = Vec::with_capacity(4 * n * n);
+    let mut poll = Vec::with_capacity(capacity);
     let mut scores = vec![0.; 4 * n];
     let mut radius: f64 = 0.25;
     for _ in 0..o.iterations {

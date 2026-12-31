@@ -19,26 +19,47 @@ fn dominates(a: &[f64], b: &[f64]) -> bool {
 }
 
 // Lexicographic order visits every dominator first. The longest dominance
-// chain ending at each row gives its front in O(m N²) time and O(N) scratch.
+// chain ending at each row gives its front. Reuse crowding as O(N) scratch.
 fn sort_fronts(
     values: &[f64],
-    m: usize,
+    stride: usize,
+    skip: usize,
     order: &mut [usize],
     ranks: &mut [usize],
     crowding: &mut [f64],
 ) {
-    let row = |i: usize| &values[i * m..(i + 1) * m];
+    let m = stride - skip;
+    let row = |i: usize| &values[i * stride + skip..(i + 1) * stride];
     order.sort_unstable_by(|&i, &j| row(i).partial_cmp(row(j)).unwrap().then(i.cmp(&j)));
-    for (k, &i) in order.iter().enumerate() {
-        let mut rank = 0;
-        for &j in order[..k].iter().rev() {
-            if ranks[j] >= rank && dominates(row(j), row(i)) {
-                rank = ranks[j] + 1;
-            }
+    if m == 2 {
+        // After lexicographic sorting, a dominance chain has nondecreasing
+        // second coordinates. Keep its smallest possible tail for each length.
+        let mut len = 0;
+        let mut previous = None;
+        for &i in order.iter() {
+            let y = row(i)[1];
+            let rank = if let Some(j) = previous.filter(|&j| row(j) == row(i)) {
+                ranks[j]
+            } else {
+                crowding[..len].partition_point(|&tail| tail <= y)
+            };
+            crowding[rank] = y;
+            len = len.max(rank + 1);
+            ranks[i] = rank;
+            previous = Some(i);
         }
-        ranks[i] = rank;
-        crowding[i] = 0.;
+    } else {
+        for (k, &i) in order.iter().enumerate() {
+            let mut rank = 0;
+            for &j in order[..k].iter().rev() {
+                if ranks[j] >= rank && dominates(row(j), row(i)) {
+                    rank = ranks[j] + 1;
+                }
+            }
+            ranks[i] = rank;
+        }
     }
+    crowding.fill(0.);
     order.sort_unstable_by_key(|&i| ranks[i]);
     for front in order.chunk_by_mut(|&a, &b| ranks[a] == ranks[b]) {
         for axis in 0..m {
@@ -104,11 +125,17 @@ struct Population {
     front: usize,
 }
 
+enum Selection {
+    Scalar,
+    Pareto,
+    FeasiblePareto,
+}
+
 fn evolve(
     b: &[Bound],
     o: Options,
     m: usize,
-    constrained: bool,
+    selection: Selection,
     evaluate: impl Fn(&[f64], &mut [f64]) + Sync,
 ) -> Result<Population, Error> {
     validate(b, o)?;
@@ -141,7 +168,7 @@ fn evolve(
         if !scores.iter().all(|s| s.is_finite()) {
             return Err(Error::NonFinite);
         }
-        if constrained {
+        if !matches!(selection, Selection::Pareto) {
             if scores.chunks_exact(m).any(|row| row[0] < 0.) {
                 return Err(Error::InvalidInput);
             }
@@ -152,9 +179,23 @@ fn evolve(
                     .then_with(|| y[i * m + 1].total_cmp(&y[j * m + 1]))
                     .then(i.cmp(&j))
             });
-        } else {
-            sort_fronts(&y, m, &mut order[..end], &mut ranks, &mut crowding);
-            survivors.front = order[..n].partition_point(|&i| ranks[i] == 0);
+        }
+        if !matches!(selection, Selection::Scalar) {
+            // Infeasible candidates survive only to fill unused slots.
+            let feasible = if matches!(selection, Selection::FeasiblePareto) {
+                order[..end].partition_point(|&i| y[i * m] == 0.)
+            } else {
+                end
+            };
+            sort_fronts(
+                &y,
+                m,
+                usize::from(matches!(selection, Selection::FeasiblePareto)),
+                &mut order[..feasible],
+                &mut ranks,
+                &mut crowding,
+            );
+            survivors.front = order[..n.min(feasible)].partition_point(|&i| ranks[i] == 0);
         }
         for (i, &src) in order[..n].iter().enumerate() {
             survivors.x[i * d..(i + 1) * d].copy_from_slice(&x[src * d..(src + 1) * d]);
@@ -194,7 +235,7 @@ pub fn ga<F: Fn(&[f64]) -> f64 + Sync, C: Fn(&[f64]) -> f64 + Sync>(
     f: F,
     violation: C,
 ) -> Result<Solution, Error> {
-    let pop = evolve(b, o, 2, true, |x, row| {
+    let pop = evolve(b, o, 2, Selection::Scalar, |x, row| {
         row[0] = violation(x);
         row[1] = f(x);
     })?;
@@ -215,21 +256,44 @@ pub fn gamultiobj<F: Fn(&[f64], &mut [f64]) + Sync>(
     m: usize,
     f: F,
 ) -> Result<Vec<Pareto>, Error> {
-    let pop = evolve(b, o, m, false, f)?;
+    let pop = evolve(b, o, m, Selection::Pareto, f)?;
+    Ok(front(pop, b.len(), m, 0))
+}
+
+/// NSGA-II with feasibility-first selection. Supply a nonnegative violation
+/// and fill all m objectives. An empty result means no feasible point was found.
+pub fn gamultiobj_constrained(
+    b: &[Bound],
+    o: Options,
+    m: usize,
+    f: impl Fn(&[f64], &mut [f64]) + Sync,
+    violation: impl Fn(&[f64]) -> f64 + Sync,
+) -> Result<Vec<Pareto>, Error> {
+    if m < 2 || m == usize::MAX {
+        return Err(Error::InvalidInput);
+    }
+    let pop = evolve(b, o, m + 1, Selection::FeasiblePareto, |x, row| {
+        row[0] = violation(x);
+        f(x, &mut row[1..]);
+    })?;
+    Ok(front(pop, b.len(), m + 1, 1))
+}
+
+fn front(pop: Population, d: usize, m: usize, skip: usize) -> Vec<Pareto> {
     let mut front = Vec::<Pareto>::with_capacity(pop.front);
     for (x, values) in pop
         .x
-        .chunks_exact(b.len())
+        .chunks_exact(d)
         .zip(pop.scores.chunks_exact(m))
         .take(pop.front)
     {
-        if !front.iter().any(|p| p.x == x) {
-            front.push(Pareto {
-                x: x.to_vec(),
-                values: values.to_vec(),
-            });
-        }
+        front.push(Pareto {
+            x: x.to_vec(),
+            values: values[skip..].to_vec(),
+        });
     }
+    front.sort_unstable_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
+    front.dedup_by(|a, b| a.x == b.x);
     front.sort_unstable_by(|a, b| a.values.partial_cmp(&b.values).unwrap());
-    Ok(front)
+    front
 }

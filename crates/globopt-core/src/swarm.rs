@@ -6,6 +6,30 @@ pub fn particleswarm<F: Fn(&[f64]) -> f64 + Sync>(
     o: Options,
     f: F,
 ) -> Result<Solution, Error> {
+    let parallel = rayon::current_num_threads() > 1;
+    let d = b.len();
+    particleswarm_batch(b, o, |x, values| {
+        if parallel {
+            values
+                .par_iter_mut()
+                .zip(x.par_chunks_exact(d))
+                .for_each(|(y, row)| *y = f(row));
+        } else {
+            for (y, row) in values.iter_mut().zip(x.chunks_exact(d)) {
+                *y = f(row)
+            }
+        }
+    })
+}
+
+/// Evaluate the whole synchronous generation in a single call. Input rows
+/// are contiguous decisions of width b.len(). Fill one finite loss per row.
+/// The callback controls any parallelism and may reuse its own workspace.
+pub fn particleswarm_batch(
+    b: &[Bound],
+    o: Options,
+    mut evaluate: impl FnMut(&[f64], &mut [f64]),
+) -> Result<Solution, Error> {
     validate(b, o)?;
     let (n, d) = (o.population, b.len());
     let mut rng = Rng(o.seed);
@@ -13,7 +37,7 @@ pub fn particleswarm<F: Fn(&[f64]) -> f64 + Sync>(
     let mut v = vec![0.; n * d];
     for row in x.chunks_exact_mut(d) {
         for (xi, a) in row.iter_mut().zip(b) {
-            *xi = a.project(a.lo + rng.unit() * a.width())
+            *xi = a.scale_unit(rng.unit())
         }
     }
     for row in v.chunks_exact_mut(d) {
@@ -29,18 +53,9 @@ pub fn particleswarm<F: Fn(&[f64]) -> f64 + Sync>(
     let uniform = !b[0].integer
         && b.iter()
             .all(|a| !a.integer && a.lo == b[0].lo && a.hi == b[0].hi);
-    let parallel = rayon::current_num_threads() > 1;
     for generation in 0..=o.iterations {
-        if parallel {
-            values
-                .par_iter_mut()
-                .zip(x.par_chunks_exact(d))
-                .for_each(|(y, row)| *y = f(row));
-        } else {
-            for (y, row) in values.iter_mut().zip(x.chunks_exact(d)) {
-                *y = f(row)
-            }
-        }
+        values.fill(f64::NAN);
+        evaluate(&x, &mut values);
         for (((&value, score), p), row) in values
             .iter()
             .zip(&mut scores)

@@ -39,7 +39,7 @@ fn factor(a: &mut [f64], pivots: &mut [usize]) -> bool {
                 p = i;
             }
         }
-        if a[p * n + k].abs() < 1e-13 {
+        if !a[p * n + k].is_finite() || a[p * n + k].abs() < 1e-13 {
             return false;
         }
         pivots[k] = p;
@@ -106,6 +106,20 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
     }
     let mut rng = Rng(o.seed ^ 0x29b37c8d);
     let mut sites = sample(b, o.population, Design::Latin, o.seed)?;
+    // Detect collapsed Latin sites before spending any objective calls.
+    let mut order: Vec<_> = (0..total).collect();
+    let initial = &mut order[..o.population];
+    let site = |i: usize| &sites[i * d..][..d];
+    initial.sort_unstable_by(|&i, &j| site(i).partial_cmp(site(j)).unwrap());
+    if initial
+        .windows(2)
+        .any(|pair| site(pair[0]) == site(pair[1]))
+    {
+        return Err(Error::Singular);
+    }
+    for (i, index) in initial.iter_mut().enumerate() {
+        *index = i;
+    }
     let mut values = vec![0.; total];
     values[..o.population]
         .par_iter_mut()
@@ -124,7 +138,6 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
         }
     }
     sites.resize(total * d, 0.);
-    let mut order: Vec<_> = (0..total).collect();
     let mut distances = vec![0.; total];
     let mut a = vec![0.; size * size];
     let mut piv = vec![0; size];
@@ -132,7 +145,7 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
     let mut row = vec![0.; size];
     let mut weights = vec![0.; size];
     let mut candidates = vec![0.; count * d];
-    let mut trial = vec![0.; d];
+    let mut physical = vec![0.; count * d];
     for step in 0..o.iterations {
         let num = o.population + step;
         let k = num.min(cap);
@@ -186,6 +199,9 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
             return Err(Error::Singular);
         }
         solve(matrix, &piv[..n], rhs);
+        if rhs.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Singular);
+        }
         // Profile variance for ordinary Kriging. The fitted constant
         // drops out because the kernel coefficients sum to zero.
         let variance = train
@@ -196,32 +212,37 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
             / k as f64;
         let radius = 0.25 * 1e-4_f64.powf(step as f64 / o.iterations as f64);
         for (i, x) in candidates.chunks_exact_mut(d).enumerate() {
-            for (v, &c) in x.iter_mut().zip(center) {
+            for (j, ((v, &c), bound)) in x.iter_mut().zip(center).zip(b).enumerate() {
                 *v = match i % 4 {
                     0 => rng.unit(),
                     1 => (c + 0.2 * (rng.unit() - 0.5)).clamp(0., 1.),
                     _ => (c + radius * (2. * rng.unit() - 1.)).clamp(0., 1.),
                 };
+                // Distinct normalized proposals can round to the same physical site.
+                physical[i * d + j] = bound.scale_unit(*v);
+                *v = (physical[i * d + j] - bound.lo) / bound.width();
             }
         }
         let mut winner = None;
         let mut low = f64::INFINITY;
         let q = &mut row[..n];
         for (i, x) in candidates.chunks_exact(d).enumerate() {
-            let distance = points
-                .chunks_exact(d)
-                .map(|y| dist2(x, y))
-                .fold(f64::INFINITY, f64::min)
-                .sqrt();
+            let mut nearest = f64::INFINITY;
+            for (r, site) in distances.iter_mut().zip(points.chunks_exact(d)) {
+                *r = dist2(x, site);
+                nearest = nearest.min(*r);
+            }
+            let distance = nearest.sqrt();
             if distance < 1e-10 {
                 continue;
             }
             for (v, &ix) in q.iter_mut().zip(train) {
-                *v = model.kernel(dist2(x, &points[ix * d..][..d]), d);
+                *v = model.kernel(distances[ix], d);
             }
             model.tail(&mut q[k..], x);
             let mu = dot(q, rhs);
             let score = match model {
+                Model::Kriging if step % 4 == 3 || variance <= 0. => mu,
                 Model::Kriging => {
                     let w = &mut weights[..n];
                     w.copy_from_slice(q);
@@ -231,7 +252,7 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
                 }
                 Model::Rbf => mu - [1., 0.2, 0.02, 0.][step % 4] * distance / (d as f64).sqrt(),
             };
-            if score < low {
+            if score.is_finite() && score < low {
                 low = score;
                 winner = Some(i);
             }
@@ -239,16 +260,14 @@ pub fn surrogateopt<F: Fn(&[f64]) -> f64 + Sync>(
         let selected = winner.ok_or(Error::Singular)?;
         let x = &candidates[selected * d..][..d];
         sites[num * d..][..d].copy_from_slice(x);
-        for ((v, &u), bound) in trial.iter_mut().zip(x).zip(b) {
-            *v = bound.project(bound.lo + u * bound.width());
-        }
-        values[num] = f(&trial);
+        let trial = &physical[selected * d..][..d];
+        values[num] = f(trial);
         if !values[num].is_finite() {
             return Err(Error::NonFinite);
         }
         if values[num] < values[best] {
             best = num;
-            answer.copy_from_slice(&trial);
+            answer.copy_from_slice(trial);
         }
     }
     Ok(Solution {

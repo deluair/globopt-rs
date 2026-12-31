@@ -6,3 +6,8 @@ license = "MIT"
 
 [dependencies]
 globopt-core = { path = "../globopt-core" }
+csv = "1.4"
+flate2 = "1"
+nalgebra = { version = "0.34", default-features = false, features = ["std"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+rayon = "1.12"

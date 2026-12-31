@@ -49,6 +49,13 @@ impl Bound {
     pub fn project(self, x: f64) -> f64 {
         (if self.integer { x.round() } else { x }).clamp(self.lo, self.hi)
     }
+    fn scale_unit(self, u: f64) -> f64 {
+        if self.integer {
+            (self.lo + (u * (self.width() + 1.)).floor()).min(self.hi)
+        } else {
+            self.project(self.lo + u * self.width())
+        }
+    }
     pub fn width(self) -> f64 {
         self.hi - self.lo
     }
@@ -111,7 +118,11 @@ fn validate(b: &[Bound], o: Options) -> Result<(), Error> {
         || b.iter().any(|a| {
             !a.width().is_finite()
                 || a.width() <= 0.
-                || (a.integer && (a.lo.fract() != 0. || a.hi.fract() != 0.))
+                || (a.integer
+                    && (a.lo.fract() != 0.
+                        || a.hi.fract() != 0.
+                        || a.lo.abs().max(a.hi.abs()) > (1u64 << 53) as f64
+                        || a.width() >= (1u64 << 53) as f64))
         })
         || o.population < 4
         || o.population > isize::MAX as usize / 8 / b.len()
@@ -128,7 +139,7 @@ fn validate(b: &[Bound], o: Options) -> Result<(), Error> {
 mod design;
 pub use design::sample;
 mod swarm;
-pub use swarm::particleswarm;
+pub use swarm::{particleswarm, particleswarm_batch};
 mod direct;
 mod evo;
 pub use direct::*;

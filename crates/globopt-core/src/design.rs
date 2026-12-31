@@ -26,19 +26,12 @@ pub fn sample(b: &[Bound], n: usize, design: Design, seed: u64) -> Result<Vec<f6
     let mut rng = Rng(seed);
     let mut poly = 1u32;
     for (j, &a) in b.iter().enumerate() {
-        let scale = |u: f64| {
-            if a.integer {
-                (a.lo + (u * (a.width() + 1.)).floor()).min(a.hi)
-            } else {
-                a.project(a.lo + u * a.width())
-            }
-        };
         match design {
             Design::Latin => {
                 for i in 0..n {
                     let k = rng.index(i + 1);
                     out[i * d + j] = out[k * d + j];
-                    out[k * d + j] = scale((i as f64 + rng.unit()) / n as f64);
+                    out[k * d + j] = a.scale_unit((i as f64 + rng.unit()) / n as f64);
                 }
             }
             Design::Sobol => {
@@ -70,7 +63,7 @@ pub fn sample(b: &[Bound], n: usize, design: Design, seed: u64) -> Result<Vec<f6
                 }
                 let mut state = rng.next();
                 for i in 0..n {
-                    out[i * d + j] = scale((state >> 11) as f64 / 9007199254740992.);
+                    out[i * d + j] = a.scale_unit((state >> 11) as f64 / 9007199254740992.);
                     state ^= v[(i + 1).trailing_zeros() as usize];
                 }
             }
